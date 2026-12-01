@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>큐브 맞추기</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Do+Hyeon&family=Gothic+A1:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE everyday game, a toy on a table
+   IDEA a speedcubing practice mat: felt ground, the cube on it, the stackmat timer below
+   PICTURE the live 3D cube itself, filling the middle of the screen
+   COLOUR felt green ground, light ink, cube sticker colours, red for the scramble button
+   TYPE Do Hyeon display + Gothic A1 text
+   LAYOUT header (title + size chips) / cube stage fills the rest / timer bar and buttons at the bottom; same on phone, chips wrap */
+:root{color-scheme:dark;--bg:#103229;--felt:#16403a;--panel:#1c4a41;--line:#2d6156;--ink:#f3f6ef;--dim:#b7cbc2;--red:#ff4b3e;--yel:#ffd43b}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Gothic A1",system-ui,sans-serif;overflow:hidden;display:grid;grid-template-rows:auto minmax(0,1fr) auto;-webkit-user-select:none;user-select:none}
+.pad{padding-left:max(4vw,16px,env(safe-area-inset-left,0px));padding-right:max(4vw,16px,env(safe-area-inset-right,0px))}
+header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 20px;padding-top:calc(14px + env(safe-area-inset-top,0px));padding-bottom:8px}
+h1{font:400 clamp(28px,4vw,40px)/1.05 "Do Hyeon",sans-serif;letter-spacing:-.02em;margin:0}
+.sizes{display:flex;flex-wrap:wrap;gap:6px}
+.sizes button{font:400 18px "Do Hyeon",sans-serif;min-width:52px;height:44px;border-radius:12px;border:1.5px solid var(--line);background:var(--felt);color:var(--ink);cursor:pointer}
+.sizes button:hover{border-color:var(--dim)}
+.sizes button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+#stage{position:relative;touch-action:none;cursor:grab;background:radial-gradient(ellipse 60% 55% at 50% 52%,#1d5247 0%,var(--bg) 75%)}
+#stage.grab{cursor:grabbing}
+#stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+#msg{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);max-width:calc(100% - 32px);text-align:center;font-size:15px;color:var(--dim);pointer-events:none}
+#win{position:absolute;left:50%;top:16px;transform:translateX(-50%);background:var(--yel);color:#1a1a1a;font:400 24px/1.2 "Do Hyeon",sans-serif;padding:10px 20px;border-radius:14px;white-space:nowrap;box-shadow:0 6px 0 #c9a200;pointer-events:none}
+footer{background:var(--felt);border-top:1px solid var(--line);padding-top:12px;padding-bottom:calc(12px + env(safe-area-inset-bottom,0px));display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px 24px}
+.stats{display:flex;gap:clamp(16px,4vw,40px);align-items:flex-end}
+.stat span{display:block;font-size:13px;color:var(--dim)}
+.stat b{font:400 clamp(26px,4vw,38px)/1 "Do Hyeon",sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap}
+#time{min-width:4.2em;display:inline-block}
+.acts{display:flex;flex-wrap:wrap;gap:8px}
+.acts button{font:600 16px "Gothic A1",sans-serif;height:46px;padding:0 18px;border-radius:12px;border:1.5px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+.acts button:hover{border-color:var(--dim)}
+.acts button:active{transform:translateY(1px)}
+.acts button:disabled{opacity:.4;cursor:default}
+#scr{background:var(--red);border-color:var(--red);color:#fff;box-shadow:0 4px 0 #b02a20}
+@media(max-width:600px){header{gap:8px}.sizes button{min-width:46px;height:40px;font-size:17px}footer{gap:10px}.acts{width:100%}.acts button{flex:1;padding:0 4px;font-size:14px;white-space:nowrap}#msg{font-size:13px}}
+@media(prefers-reduced-motion:reduce){.acts button:active{transform:none}}
+</style>
+
+<header class="pad">
+  <h1>큐브 맞추기</h1>
+  <div class="sizes" id="sizes" role="group" aria-label="큐브 크기"></div>
+</header>
+<main id="stage">
+  <div id="win" hidden></div>
+  <div id="msg">큐브 위를 끌면 그 줄이 돌고, 바깥을 끌면 큐브 전체가 돌아갑니다</div>
+</main>
+<footer class="pad">
+  <div class="stats">
+    <div class="stat"><span>시간</span><b id="time">0.0</b></div>
+    <div class="stat"><span>회전</span><b id="moves">0</b></div>
+    <div class="stat"><span id="bestL">최고 기록</span><b id="best">–</b></div>
+  </div>
+  <div class="acts">
+    <button id="scr">섞기</button>
+    <button id="undo">되돌리기</button>
+    <button id="solve">맞춘 상태</button>
+    <button id="view">보기 정렬</button>
+  </div>
+</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+{
+const $=id=>document.getElementById(id);
+const stage=$('stage'),AX=['x','y','z'],Q=Math.PI/2;
+const COLORS=[0xe8312a,0xff8a1c,0xffffff,0xffd60a,0x1fae4f,0x1f6fe5]; // +x R, -x L(orange), +y U(white), -y D(yellow), +z F(green), -z B(blue)
+const renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio||1,2));
+stage.prepend(renderer.domElement);
+const scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera(32,1,0.1,200);
+scene.add(new THREE.AmbientLight(0xffffff,0.72));
+const l1=new THREE.DirectionalLight(0xffffff,0.5);l1.position.set(-3,6,8);scene.add(l1);
+const l2=new THREE.DirectionalLight(0xffffff,0.18);l2.position.set(5,-2,3);scene.add(l2);
+const root=new THREE.Group();scene.add(root);
+// rounded sticker texture
+const cv=document.createElement('canvas');cv.width=cv.height=128;const g=cv.getContext('2d');
+g.fillStyle='#fff';g.beginPath();const r=24,m=4,s=120;g.moveTo(m+r,m);g.arcTo(m+s,m,m+s,m+s,r);g.arcTo(m+s,m+s,m,m+s,r);g.arcTo(m,m+s,m,m,r);g.arcTo(m,m,m+s,m,r);g.fill();
+const tex=new THREE.CanvasTexture(cv);
+const stMat=COLORS.map(c=>new THREE.MeshLambertMaterial({color:c,map:tex,transparent:true,alphaTest:0.5}));
+const bodyMat=new THREE.MeshLambertMaterial({color:0x121417});
+const bodyGeo=new THREE.BoxGeometry(0.98,0.98,0.98),stGeo=new THREE.PlaneGeometry(0.9,0.9);
+const ROT=[[0,Q,0],[0,-Q,0],[-Q,0,0],[Q,0,0],[0,0,0],[0,Math.PI,0]];
+
+let N=3,half=1,cubies=[],hist=[],scrLen=0,moves=0,status='idle',t0=0,elapsed=0,busy=false;
+
+function build(n){
+  cubies.forEach(c=>root.remove(c));cubies=[];N=n;half=(n-1)/2;
+  for(let x=0;x<n;x++)for(let y=0;y<n;y++)for(let z=0;z<n;z++){
+    const p=[x-half,y-half,z-half];
+    if(!p.some(v=>Math.abs(v)===half))continue;
+    const c=new THREE.Mesh(bodyGeo,bodyMat);c.position.set(...p);c.userData.cubie=true;
+    for(let a=0;a<3;a++)for(const sg of [1,-1]){
+      if(p[a]*sg!==half)continue;
+      const f=a*2+(sg>0?0:1),st=new THREE.Mesh(stGeo,stMat[f]);
+      st.position[AX[a]]=0.495*sg;st.rotation.set(...ROT[f]);st.userData.f=f;c.add(st);
+    }
+    root.add(c);cubies.push(c);
+  }
+  hist=[];scrLen=0;moves=0;elapsed=0;status='idle';$('win').hidden=true;
+  fit();sizeBtns();showBest();
+}
+function resetView(){root.quaternion.setFromEuler(new THREE.Euler(0.5,-0.68,0,'XYZ'));}
+
+// ---- layer turning ----
+let pivot=null,pAx=0;
+function startLayer(a,l){
+  pivot=new THREE.Object3D();root.add(pivot);pAx=a;
+  cubies.forEach(c=>{if(Math.abs(c.position[AX[a]]-l)<0.1)pivot.attach(c);});
+}
+function setAngle(t){pivot.rotation.set(0,0,0);pivot.rotation[AX[pAx]]=t;}
+const mtx=new THREE.Matrix4();
+function endLayer(){
+  [...pivot.children].forEach(c=>{
+    root.attach(c);
+    c.position.set(...['x','y','z'].map(k=>Math.round(c.position[k]*2)/2));
+    mtx.makeRotationFromQuaternion(c.quaternion);const e=mtx.elements;for(let i=0;i<16;i++)e[i]=Math.round(e[i]);
+    c.quaternion.setFromRotationMatrix(mtx);
+  });
+  root.remove(pivot);pivot=null;
+}
+function tween(from,to,ms){
+  return new Promise(res=>{
+    if(ms<=0||from===to){setAngle(to);return res();}
+    const st=performance.now();
+    const step=now=>{const k=Math.min(1,(now-st)/ms),e=1-(1-k)**3;setAngle(from+(to-from)*e);k<1?requestAnimationFrame(step):res();};
+    requestAnimationFrame(step);
+  });
+}
+async function turn(m,ms){startLayer(m.a,m.l);await tween(0,m.q*Q,ms);endLayer();}
+
+function isSolved(){
+  const seen={},q=new THREE.Quaternion(),v=new THREE.Vector3();
+  for(const c of cubies)for(const st of c.children){
+    q.copy(c.quaternion).multiply(st.quaternion);v.set(0,0,1).applyQuaternion(q);
+    const k=[v.x,v.y,v.z].map(Math.round).join();
+    if(seen[k]===undefined)seen[k]=st.userData.f;else if(seen[k]!==st.userData.f)return false;
+  }
+  return true;
+}
+const fmt=ms=>{const s=ms/1000;return s<60?s.toFixed(1):Math.floor(s/60)+':'+(s%60).toFixed(1).padStart(4,'0');};
+function bestKey(){return 'cube-best-'+N;}
+function getBest(){try{return JSON.parse(localStorage.getItem(bestKey()));}catch(e){return null;}}
+function showBest(){const b=getBest();$('bestL').textContent=N+'×'+N+' 최고 기록';$('best').textContent=b?fmt(b.t):'–';}
+
+function userMoveDone(m){
+  hist.push(m);moves++;
+  if(status==='ready'){status='run';t0=performance.now()-elapsed;}
+  if(status==='run'&&isSolved()){
+    status='done';elapsed=performance.now()-t0;
+    const b=getBest(),nb=!b||elapsed<b.t;
+    if(nb)try{localStorage.setItem(bestKey(),JSON.stringify({t:elapsed,m:moves}));}catch(e){}
+    $('win').textContent=(nb?'새 기록! ':'맞췄어요! ')+fmt(elapsed)+'초 · '+moves+'수';$('win').hidden=false;
+    $('msg').textContent='다시 하려면 섞기를 누르세요';showBest();
+  }
+}
+
+async function scramble(){
+  if(busy)return;busy=true;build(N);
+  const cnt={2:12,3:22,4:40,5:56,6:72,7:90}[N]||N*14,ms=Math.max(30,110-N*12);
+  let prev=-1;
+  for(let i=0;i<cnt;i++){
+    let a,l;do{a=Math.floor(Math.random()*3);l=Math.floor(Math.random()*N)-half;}while(a*100+l===prev);
+    prev=a*100+l;const m={a,l,q:Math.random()<0.25?2:(Math.random()<0.5?1:-1)};
+    await turn(m,ms);hist.push(m);
+  }
+  scrLen=hist.length;status='ready';busy=false;
+  $('msg').textContent='첫 회전부터 시간이 갑니다';
+}
+async function undo(){
+  if(busy||pivot||hist.length<=scrLen||status==='done')return;
+  busy=true;const m=hist.pop();await turn({a:m.a,l:m.l,q:-m.q},140);moves++;busy=false;
+}
+
+// ---- pointer ----
+const ray=new THREE.Raycaster(),ndc=new THREE.Vector2();
+let drag=null;
+function px(e){const b=stage.getBoundingClientRect();return [e.clientX-b.left,e.clientY-b.top];}
+function toScreen(v){const w=v.clone();root.localToWorld(w);w.project(camera);return [(w.x+1)/2*stage.clientWidth,(1-w.y)/2*stage.clientHeight];}
+stage.addEventListener('pointerdown',e=>{
+  if(drag||busy)return;
+  const [x,y]=px(e);ndc.set(x/stage.clientWidth*2-1,-(y/stage.clientHeight)*2+1);ray.setFromCamera(ndc,camera);
+  const hit=ray.intersectObjects(cubies,true)[0];
+  drag={id:e.pointerId,x,y,lx:x,ly:y,mode:'view'};
+  if(hit){
+    let o=hit.object;while(o&&!o.userData.cubie)o=o.parent;
+    const p=root.worldToLocal(hit.point.clone()),pa=[p.x,p.y,p.z].map(Math.abs);
+    const ni=pa.indexOf(Math.max(...pa));
+    drag.mode='pick';drag.cubie=o;drag.p=p;drag.ni=ni;drag.sn=Math.sign([p.x,p.y,p.z][ni]);
+  }
+  stage.setPointerCapture(e.pointerId);stage.classList.add('grab');
+});
+stage.addEventListener('pointermove',e=>{
+  if(!drag||e.pointerId!==drag.id)return;
+  const [x,y]=px(e),dx=x-drag.x,dy=y-drag.y;
+  if(drag.mode==='view'){
+    const qy=new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),(x-drag.lx)*0.009);
+    const qx=new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1,0,0),(y-drag.ly)*0.009);
+    root.quaternion.premultiply(qy).premultiply(qx);drag.lx=x;drag.ly=y;return;
+  }
+  if(drag.mode==='pick'){
+    if(Math.hypot(dx,dy)<8)return;
+    const s0=toScreen(drag.p);let best=null;
+    for(let j=0;j<3;j++){
+      if(j===drag.ni)continue;
+      const u=drag.p.clone();u[AX[j]]+=1;const s1=toScreen(u),sv=[s1[0]-s0[0],s1[1]-s0[1]],len=Math.hypot(...sv)||1;
+      const sc=(dx*sv[0]+dy*sv[1])/len;
+      if(!best||Math.abs(sc)>Math.abs(best.sc))best={j,sc,sv:[sv[0]/len,sv[1]/len],len};
+    }
+    const sd=Math.sign(best.sc),k=3-drag.ni-best.j,eps=((best.j-drag.ni+3)%3===1)?1:-1;
+    drag.mode='turn';drag.k=k;drag.sr=drag.sn*sd*eps;drag.dir=[best.sv[0]*sd,best.sv[1]*sd];
+    drag.unit=best.len*Math.max(1,N/2);drag.ang=0;
+    startLayer(k,Math.round(drag.cubie.position[AX[k]]*2)/2);drag.l=Math.round(drag.cubie.position[AX[k]]*2)/2;
+  }
+  if(drag.mode==='turn'){
+    const along=dx*drag.dir[0]+dy*drag.dir[1];
+    drag.ang=drag.sr*along/drag.unit;setAngle(drag.ang);
+  }
+});
+async function release(e){
+  if(!drag||e.pointerId!==drag.id)return;
+  const d=drag;drag=null;stage.classList.remove('grab');
+  if(d.mode!=='turn')return;
+  busy=true;
+  const f=d.ang/Q,q=Math.sign(f)*Math.floor(Math.abs(f)+0.62);
+  await tween(d.ang,q*Q,160);endLayer();busy=false;
+  const qq=((q%4)+4)%4;
+  if(qq)userMoveDone({a:d.k,l:d.l,q:qq===3?-1:qq});
+}
+stage.addEventListener('pointerup',release);
+stage.addEventListener('pointercancel',release);
+
+// ---- layout & loop ----
+function fit(){
+  const w=stage.clientWidth,h=stage.clientHeight;if(!w||!h)return;
+  renderer.setSize(w,h,false);camera.aspect=w/h;
+  const rad=N*0.95,t=Math.tan(THREE.MathUtils.degToRad(camera.fov/2));
+  camera.position.set(0,0,rad/t/Math.min(1,camera.aspect)+rad);camera.lookAt(0,0,0);camera.updateProjectionMatrix();
+}
+const ro=new ResizeObserver(fit);ro.observe(stage);
+function loop(){
+  if(status==='run')elapsed=performance.now()-t0;
+  $('time').textContent=fmt(elapsed);$('moves').textContent=moves;
+  renderer.render(scene,camera);requestAnimationFrame(loop);
+}
+function sizeBtns(){$('sizes').innerHTML=[2,3,4,5,6,7].map(n=>`<button data-n="${n}" aria-pressed="${n===N}">${n}×${n}</button>`).join('');}
+$('sizes').addEventListener('click',e=>{const n=+e.target.dataset.n;if(!n||busy||drag)return;N=n;scramble();});
+$('scr').onclick=scramble;
+$('undo').onclick=undo;
+$('solve').onclick=()=>{if(busy||drag)return;build(N);$('msg').textContent='섞기를 누르면 새 판이 시작됩니다';};
+$('view').onclick=resetView;
+
+window.claude?.hot?.snapshot?.(()=>({N,hist,scrLen,moves,elapsed,status}));
+function start(d){
+  resetView();
+  if(d&&d.N&&Array.isArray(d.hist)){
+    build(d.N);d.hist.forEach(m=>{startLayer(m.a,m.l);setAngle(m.q*Q);endLayer();});
+    hist=d.hist;scrLen=d.scrLen;moves=d.moves;elapsed=d.elapsed||0;
+    status=d.status==='run'?'ready':d.status;
+  }else{build(3);scramble();}
+  loop();
+}
+window.claude?.hot?.ready?window.claude.hot.ready(start):start(window.claude?.hot?.data??{});
+}
+</script>
